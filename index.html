@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0b1730">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><title>MW</title>
+<style>
+:root{--bg:#0b1730;--card:#15264a;--ink:#eef3ff;--mute:#9fb0cc;--blue:#3d7bff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px 130px;max-width:520px;margin:auto}
+h1{font-size:34px;margin:0 0 8px}h2{font-size:21px;margin:0 0 6px}p{margin:4px 0;color:var(--mute)}
+section{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
+button,input{font:inherit;min-height:44px;border-radius:10px;border:1px solid #385083;background:none;color:var(--ink);padding:8px 12px;margin:4px 4px 0 0}
+.go{background:var(--blue);border-color:var(--blue);font-weight:700;width:100%;min-height:54px}
+input{width:92px;font-size:18px}.row{padding:5px 0;border-top:1px solid #2a3d66}
+#timer{position:fixed;left:0;right:0;bottom:0;background:#061026;padding:8px 16px calc(env(safe-area-inset-bottom) + 8px);text-align:center}#timer:empty{display:none}
+.bar{display:flex;align-items:center;justify-content:center;height:92px;background:linear-gradient(#0000 44px,#9aa 44px 49px,#0000 49px)}
+.pl{display:flex;align-items:center;justify-content:center;border-radius:3px;margin:0 1px;font:700 10px sans-serif;writing-mode:vertical-rl;color:#fff}
+</style></head><body><main id="app"></main><div id="timer" role="status"></div>
+<script>
+const KEY='mw1',$=id=>document.getElementById(id);
+// id: [name, type, sets, lowReps, highReps]
+const EX={squat:['Squat','w'],incA:['Incline barbell bench (A)','w'],lat:['Lat pulldown','a',3,8,12],raiseA:['Cable lateral raise (A)','a',3,12,20],curlA:['Biceps curl (A)','a',3,8,12],
+ohp:['Overhead press, heavy','w'],row:['Barbell row','a',3,6,10],idb:['Incline dumbbell press (per hand)','a',3,8,12],raiseB:['Cable lateral raise (B)','a',4,12,20],face:['Face pull','a',3,12,20],triB:['Triceps extension (B)','a',3,8,12],
+dead:['Deadlift','w'],incC:['Incline barbell bench (C)','w'],twist:['Cable twist (per side)','a',3,10,15],curlC:['Biceps curl (C)','a',3,8,12],
+ohpV:['Overhead press, volume','v'],close:['Close-grip bench','w'],raiseD:['Cable lateral raise (D)','a',3,12,20],pec:['Reverse pec deck','a',3,12,20],triD:['Triceps extension (D)','a',3,8,12]};
+const PLAN={A:['squat','incA','lat','raiseA','curlA'],B:['ohp','row','idb','raiseB','face','triB'],C:['dead','incC','twist','curlC'],D:['ohpV','close','raiseD','pec','triD']};
+const WAVES=[{n:'Wave 1',p:[65,75,85],r:[5,5,5],b:70},{n:'Wave 2',p:[70,80,90],r:[3,3,3],b:75},{n:'Wave 3',p:[75,85,95],r:[5,3,1],b:70},{n:'Deload',p:[50,55,60],r:[5,5,5]}];
+const BAR=['squat','incA','ohp','row','dead','incC','ohpV','close'];
+let S={done:0,tm:{},acc:{},rest:{},rebuild:{},fails:{},history:[],active:null,timer:null},view='home';
+try{S={...S,...JSON.parse(localStorage.getItem(KEY))}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Could not save. Export a backup now.')}};
+const next=()=>'ABCD'[S.done%4],wave=()=>Math.floor(S.done/4)%4,round=(x,s=2.5)=>Math.max(s,Math.round(x/s)*s);
+const tmKey=id=>id=='ohpV'?'ohp':id;
+function breakFactor(){const l=S.history.at(-1);if(!l)return 1;const d=(Date.now()-l.date)/864e5;return d>60?.75:d>21?.9:d>14?.95:1}
+function setup(id){return EX[id][1]=='a'?S.acc[id]:S.tm[tmKey(id)]}
+function sets(id,f){
+ const [,t,n,lo,hi]=EX[id],w=wave(),W=WAVES[w],rb=S.rebuild[id],k=f*(rb?1-.05*rb:1),intro=S.done<4;let out=[];
+ if(t=='a'){const a=S.acc[id];let c=w==3||intro?2:n;if(rb)c=Math.max(1,c-1);for(let i=0;i<c;i++)out.push({kg:round(a.kg*k*(w==3?.8:1),a.step),min:lo,max:hi})}
+ else{const tm=S.tm[tmKey(id)]*k,x=(p,r,amrap)=>({kg:Math.max(20,round(tm*p/100)),min:r,amrap});
+  if(t=='v'){for(let i=0;i<(w==3?2:intro||rb?3:4);i++)out.push(x(w==3?55:67.5,6))}
+  else{W.p.forEach((p,i)=>out.push(x(p,W.r[i],w<3&&i==2&&!rb)));if(W.b)for(let i=0;i<(intro||rb?2:3);i++)out.push(x(W.b,5))}}
+ return out}
+function start(){const d=next();S.active={day:d,date:Date.now(),f:breakFactor(),ex:PLAN[d].map(id=>({id,sets:null,log:[],feel:'',stop:false}))};S.active.ex.forEach(prep);view='work';save();render()}
+function prep(e){if(!e.sets&&setup(e.id))e.sets=sets(e.id,S.active.f)}
+const complete=e=>e.stop||(e.sets&&e.log.length>=e.sets.length);
+function progress(e){
+ const id=e.id,t=EX[id][1];if(e.stop||wave()==3)return;
+ const ok=e.sets.every((s,i)=>e.log[i].reps>=s.min);
+ if(S.rebuild[id]){if(ok&&e.feel!='Grind'&&!--S.rebuild[id])delete S.rebuild[id];return}
+ if(t=='a'){const a=S.acc[id];a.kg=e.log[0].kg;
+  if(e.sets.length>1&&e.log.every(l=>l.reps>=EX[id][4])&&e.feel!='Grind'&&e.feel!='Technique')a.kg+=a.step;return}
+ if(!ok){S.fails[id]=(S.fails[id]||0)+1;if(S.fails[id]>1){S.tm[tmKey(id)]*=.95;S.fails[id]=0}return}
+ S.fails[id]=0;const i=e.sets.findIndex(s=>s.amrap);if(i<0||e.feel=='Technique')return;
+ const extra=e.log[i].reps-e.sets[i].min;
+ if(extra>=2&&e.feel!='Grind')S.tm[tmKey(id)]+=(id=='squat'||id=='dead')&&extra>=4?5:2.5}
+function finish(){const a=S.active;if(!a.ex.every(complete))return;a.ex.forEach(progress);S.history.push({day:a.day,date:a.date,wave:WAVES[wave()].n,ex:a.ex});S.done++;S.active=S.timer=null;view='home';save();render()}
+function plates(kg){let side=(kg-20)/2,out=[];for(const p of[20,15,10,5,2.5,1.25])while(side>=p){out.push(p);side-=p}return out}
+function graphic(kg){const col={20:'#1f5fd1',15:'#d9a900',10:'#218a45',5:'#ddd',2.5:'#c92a2a',1.25:'#777'},p=plates(kg),
+ d=x=>`<div class="pl" style="background:${col[x]};height:${x>=10?84:x==5?60:x==2.5?48:40}px;width:${x>=15?18:14}px;color:${x==5?'#000':'#fff'}">${x}</div>`;
+ return `<div class="bar">${[...p].reverse().map(d).join('')}<div style="width:90px;text-align:center;background:var(--card)">${kg} kg</div>${p.map(d).join('')}</div><p>Each side: ${p.join(' + ')||'empty bar'}</p>`}
+const last=id=>{for(let i=S.history.length;i--;){const e=S.history[i].ex.find(x=>x.id==id);if(e&&e.log.length)return e.log.map(l=>l.kg+'×'+l.reps).join(', ')}return 'none yet'};
+function card(e,i,cur){const [name,t]=EX[e.id];let h=`<section><h2>${name}</h2>`;
+ if(complete(e)&&!cur){h+=`<p>${e.stop?'Stopped for pain':'Done: '+e.log.map(l=>l.kg+'×'+l.reps).join(', ')}</p>`;
+  if(!e.stop)h+=['Easy','Solid','Grind','Technique'].map(f=>`<button class="${e.feel==f?'go':''}" style="width:auto" onclick="feel(${i},'${f}')">${f}</button>`).join('')+`<button onclick="undo(${i})">Undo last set</button>`;return h+'</section>'}
+ if(!cur)return h+`<p>Up later</p><button onclick="first(${i})">Do this now</button></section>`;
+ if(!e.sets){h+=t=='a'?`<p>First time: what weight will you start with, and what is the smallest step up available (kg)?</p><input id="a" inputmode="decimal" placeholder="Weight"><input id="b" inputmode="decimal" placeholder="Step">`:`<p>First time: enter a recent hard set, weight (kg) and reps.</p><input id="a" inputmode="decimal" placeholder="Weight"><input id="b" inputmode="numeric" placeholder="Reps">`;
+  return h+`<button onclick="calibrate(${i})">Save</button></section>`}
+ const n=e.log.length,s=e.sets[n];h+=`<p>Last time: ${last(e.id)}</p>`+(S.rebuild[e.id]?'<p>Rebuilding: lighter load for now.</p>':'');
+ h+=e.sets.map((x,j)=>`<div class="row">Set ${j+1}: ${x.kg} kg × ${x.min}${x.max?'–'+x.max:''}${x.amrap?'+':''}${e.log[j]?` ✓ ${e.log[j].reps}`:''}</div>`).join('');
+ if(BAR.includes(e.id))h+=graphic(s.kg);
+ if(s.amrap)h+='<p>As many good reps as you can, up to 10. Stop with one left in you.</p>';
+ h+=`<input id="reps" inputmode="numeric" aria-label="Reps done" placeholder="Reps"><button onclick="log(${i})">Log set ${n+1}</button><br>
+ <button onclick="later(${i})">Equipment busy</button><button onclick="rebuild(${i})">I’m struggling</button><button onclick="pain(${i})">Pain</button>${n?`<button onclick="undo(${i})">Undo</button>`:''}${t=='a'?`<button onclick="reweigh(${i})">Change weight</button>`:''}`;
+ return h+'</section>'}
+function calibrate(i){const e=S.active.ex[i],a=+$('a').value,b=+$('b').value;if(!(a>0&&a<500&&b>0))return alert('Enter both numbers.');
+ if(EX[e.id][1]=='a')S.acc[e.id]={kg:a,step:b};else{if(b>15)return alert('Use a set of 15 reps or fewer.');S.tm[tmKey(e.id)]=.9*(b==1?a:a*(1+b/30))}prep(e);save();render()}
+function log(i){const e=S.active.ex[i],v=$('reps').value,r=+v;if(v===''||!Number.isInteger(r)||r<0||r>50)return alert('Enter reps from 0 to 50.');
+ e.log.push({kg:e.sets[e.log.length].kg,reps:r});const s=S.rest[e.id]||(EX[e.id][1]=='a'?90:180),n=e.sets[e.log.length];
+ S.timer={id:e.id,end:Date.now()+s*1000,left:0,next:n?`${n.kg} kg × ${n.min}${n.amrap?'+':''}`:'next exercise'};save();render()}
+const act=fn=>{fn();save();render()};
+const feel=(i,f)=>act(()=>S.active.ex[i].feel=f),undo=i=>act(()=>{S.active.ex[i].log.pop();S.timer=null});
+const first=i=>act(()=>{const a=S.active.ex;a.unshift(...a.splice(i,1))});
+const later=i=>act(()=>{const a=S.active.ex;a.push(...a.splice(i,1))});
+const rebuild=i=>act(()=>{const e=S.active.ex[i];S.rebuild[e.id]=3;const rest=sets(e.id,S.active.f).slice(e.log.length);e.sets=e.sets.slice(0,e.log.length).concat(rest)});
+const pain=i=>{if(confirm('Stop this exercise now. Do not push through pain; get it checked if it is sharp, severe or persists. Mark as stopped?'))act(()=>{S.active.ex[i].stop=true;S.timer=null})};
+const reweigh=i=>{const e=S.active.ex[i],kg=+prompt('Weight in kg');if(kg>0&&kg<500)act(()=>e.sets.slice(e.log.length).forEach(s=>s.kg=kg))};
+const abort=()=>{if(confirm('Discard this session? The same workout comes up next time.'))act(()=>{S.active=S.timer=null;view='home'})};
+function tick(){const t=S.timer,el=$('timer');if(!t){el.innerHTML='';return}const s=Math.max(0,Math.ceil((t.left||t.end-Date.now())/1000));
+ const h=`<b style="font-size:26px">${s?`Rest ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`:'Go'}</b> Next: ${t.next}<br><button onclick="adjust(-15)">−15 s</button><button onclick="pause()">${t.left?'Resume':'Pause'}</button><button onclick="adjust(15)">+15 s</button><button onclick="act(()=>S.timer=null)">Close</button>`;if(el.innerHTML!=h)el.innerHTML=h}
+const adjust=d=>act(()=>{const t=S.timer;S.rest[t.id]=Math.max(15,(S.rest[t.id]||(EX[t.id][1]=='a'?90:180))+d);if(t.left)t.left=Math.max(1,t.left+d*1000);else t.end+=d*1000});
+const pause=()=>act(()=>{const t=S.timer;if(t.left){t.end=Date.now()+t.left;t.left=0}else t.left=Math.max(0,t.end-Date.now())});
+function exportData(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download=`MW-backup-${new Date().toISOString().slice(0,10)}.json`;a.click()}
+async function importData(f){try{const d=JSON.parse(await f.text());if(!Array.isArray(d.history)||!Number.isInteger(d.done)||!d.tm||!d.acc)throw 0;if(confirm('Replace all current data with this backup?'))act(()=>S=d)}catch(e){alert('That file is not a valid MW backup.')}}
+const go=v=>{view=v;render()};
+function render(){let h='';const a=S.active;
+ if(view=='work'&&a){const c=a.ex.findIndex(e=>!complete(e));h=`<button onclick="go('home')">Home</button><h1>Workout ${a.day}</h1><p>${WAVES[wave()].n}${a.f<1?', eased after your break':''}. Warm up with lighter sets first.</p>`+a.ex.map((e,i)=>card(e,i,i==c)).join('')+(c<0?'<button class="go" onclick="finish()">Finish workout</button>':'')+'<button onclick="abort()">Abort session</button>'}
+ else if(view=='history')h=`<button onclick="go('home')">Home</button><h1>History</h1>`+(S.history.length?[...S.history].reverse().map(s=>`<section><h2>Workout ${s.day}, ${new Date(s.date).toLocaleDateString()}</h2><p>${s.wave}</p>${s.ex.map(e=>`<div class="row">${EX[e.id][0]}: ${e.log.map(l=>l.kg+'×'+l.reps).join(', ')}${e.stop?' (pain)':''}${e.log.length&&EX[e.id][1]=='w'?`<p>Est. max ${Math.round(Math.max(...e.log.map(l=>l.kg*(1+l.reps/30))))} kg</p>`:''}</div>`).join('')}</section>`).join(''):'<p>Finish a workout and it will appear here.</p>');
+ else{const l=S.history.at(-1);h=`<h1>MW</h1><section><h2>${a?'Resume workout '+a.day:'Next: workout '+next()}</h2><p>${WAVES[wave()].n}, session ${S.done%16+1} of 16</p><p>${l?`Last: workout ${l.day}, ${new Date(l.date).toLocaleDateString()}`:'No sessions yet'}</p>${l&&!a&&Date.now()-l.date<72e6?'<p>You trained recently. Rest today if you can.</p>':''}<button class="go" onclick="${a?"go('work')":'start()'}">${a?'Resume workout':'Start workout'}</button></section>
+ <button onclick="go('history')">History</button><button onclick="exportData()">Export backup</button><section><p>Restore a backup</p><input type="file" accept=".json" style="width:100%" onchange="importData(this.files[0])"></section>`}
+ $('app').innerHTML=h;tick()}
+render();setInterval(tick,500);
+if(typeof navigator!='undefined'&&navigator.serviceWorker)navigator.serviceWorker.register('sw.js');
+</script></body></html>
